@@ -23,3 +23,24 @@ test('Установка и размеры иконок',()=>{
     assert.equal(icon.sizes,data.readUInt32BE(16)+'x'+data.readUInt32BE(20))
   }
 })
+test('Обновление ждёт закрытия формы и окончания синхронизации',async()=>{
+  let reloads=0, apply
+  const ui={getElementById:()=>null,hidden:false,querySelector:()=>({content:'1111111111'}),querySelectorAll:()=>[{}],addEventListener(){}}
+  const ctx={document:ui,window:{addEventListener(){}},navigator:{},AbortSignal,
+    matchMedia:()=>({matches:false}),location:{reload(){reloads++}},
+    setInterval(fn,ms){if(ms===2000)apply=fn},
+    fetch:async()=>({ok:true,text:async()=>''}),
+    DOMParser:class{parseFromString(){return {querySelector:()=>({content:'2222222222'})}}},
+    pending:false,sending:false,reading:false,problem:''}
+  new Script(read('updates.js')).runInNewContext(ctx)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(reloads,0)
+  ctx.pending=true
+  ui.querySelectorAll=()=>[]
+  apply()
+  assert.equal(reloads,0)
+  ctx.pending=false
+  apply()
+  apply()
+  assert.equal(reloads,1)
+})
