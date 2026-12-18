@@ -1,6 +1,7 @@
 package io.github.nill7676.kapital;
 
 import android.app.*;
+import android.accounts.AccountManager;
 import android.content.*;
 import android.net.*;
 import android.os.*;
@@ -12,11 +13,12 @@ import java.util.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
-    private static final String ORIGIN="https://kapital-personal-6842.freshheart2.chatgpt.site";
+    private static final String ORIGIN="https://appassets.androidplatform.net";
+    private static final String OLD="https://kapital-personal-6842.freshheart2.chatgpt.site";
     private static final String HOME=ORIGIN+"/";
     private WebView web;
     private ProgressBar progress;
-    private volatile boolean fallback;
+    private boolean previous;
     private ValueCallback<Uri[]> picker;
     private String exportData;
 
@@ -30,6 +32,31 @@ public final class MainActivity extends Activity {
         return "https".equals(u.getScheme()) && Uri.parse(ORIGIN).getAuthority().equals(u.getAuthority());
     }
 
+    private boolean trusted(Uri uri){
+        return local(uri)||("https".equals(uri.getScheme())&&Uri.parse(OLD).getAuthority().equals(uri.getAuthority()));
+    }
+    private void chooseGoogle(){
+        try{
+            Intent i=AccountManager.newChooseAccountIntent(null,null,new String[]{"com.google"},null,null,null,null);
+            startActivityForResult(i,31);
+        }catch(Exception e){Toast.makeText(this,"Системный выбор аккаунта недоступен. Используйте профиль телефона.",Toast.LENGTH_LONG).show();}
+    }
+    private void checkUpdate(boolean manual){
+        new Thread(()->{
+            try(InputStream stream=Prices.get("https://raw.githubusercontent.com/Nill7676/Kapital/main/android/version.json")){
+                BufferedReader reader=new BufferedReader(new InputStreamReader(stream,"UTF-8"));
+                int code=new JSONObject(reader.readLine()).getInt("code");
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()||previous)return;
+                    if(code>2)new AlertDialog.Builder(this).setTitle("Доступна новая версия")
+                       .setMessage("Открыть страницу загрузки на GitHub?")
+                       .setPositiveButton("Открыть",(d,i)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Nill7676/Kapital#android")));}catch(Exception ignored){}})
+                       .setNegativeButton("Позже",null).show();
+                    else if(manual)Toast.makeText(this,"Установлена последняя версия",Toast.LENGTH_SHORT).show();
+                });
+            }catch(Exception e){if(manual)runOnUiThread(()->Toast.makeText(this,"Не удалось проверить обновления",Toast.LENGTH_LONG).show());}
+        }).start();
+    }
     private WebResourceResponse packaged(String name,String mime) {
         try {
             WebResourceResponse res=new WebResourceResponse(mime,mime.equals("image/png")?null:"UTF-8",getAssets().open(name));
@@ -66,14 +93,19 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
                 Uri u=request.getUrl();
-                if(!request.isForMainFrame())return false;
+                if(!request.isForMainFrame())return !local(u)&&!previous;
+                if(view.getUrl()!=null&&local(Uri.parse(view.getUrl()))){
+                    if("kapital:google".equals(u.toString())){chooseGoogle();return true;}
+                    if("kapital:update".equals(u.toString())){checkUpdate(true);return true;}
+                    if("kapital:previous".equals(u.toString())){previous=true;view.loadUrl(OLD+"/");return true;}
+                }
                 if("kapital:export".equals(u.toString())){
-                    if(view.getUrl()!=null&&local(Uri.parse(view.getUrl())))confirmExport();
+                    if(view.getUrl()!=null&&trusted(Uri.parse(view.getUrl())))confirmExport();
                     return true;
                 }
                 if(!"https".equals(u.getScheme()))return true;
                 String h=u.getHost();
-                if(local(u)||h!=null&&(h.equals("chatgpt.com")||h.endsWith(".chatgpt.com")||
+                if(local(u)||previous&&h!=null&&(h.equals("chatgpt.com")||h.endsWith(".chatgpt.com")||
                     h.endsWith(".openai.com")||h.equals("openai.com")||h.endsWith(".chatgpt.site")||
                     h.equals("accounts.google.com")||h.equals("appleid.apple.com")||h.equals("login.live.com")))return false;
                 try {startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(ActivityNotFoundException ignored){}
@@ -81,33 +113,29 @@ public final class MainActivity extends Activity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request) {
                 Uri u=request.getUrl();
-                if(!local(u)||!"GET".equals(request.getMethod()))return null;
-                if(request.isForMainFrame() && "/".equals(u.getPath()) && (fallback||!connected())){
-                    fallback=false;
-                    return packaged("index.html","text/html");
-                }
+                if(!local(u))return null;
                 String path=u.getPath();
-                if("1".equals(u.getQueryParameter("bundled")) && path.matches("/[a-z]+\\.(css|js)"))
+                if("/api/rates".equals(path)){
+                    try{
+                        return new WebResourceResponse("application/json","UTF-8",new ByteArrayInputStream(Prices.history().getBytes("UTF-8")));
+                    }catch(Exception e){return new WebResourceResponse("application/json","UTF-8",null);}
+                }
+                if("/".equals(path))return packaged("index.html","text/html");
+                if(path.matches("/[a-z]+\\.(css|js)"))
                     return packaged(path.substring(1),path.endsWith(".css")?"text/css":"application/javascript");
                 if(path.matches("/(icon180|icon192|icon512|mask512)\\.png"))return packaged(path.substring(1),"image/png");
-                return null;
+                if("/manifest.webmanifest".equals(path))return packaged("manifest.webmanifest","application/manifest+json");
+                return new WebResourceResponse("text/plain","UTF-8",null);
             }
             @Override public void onReceivedError(WebView view,WebResourceRequest req,WebResourceError error){
-                if(!req.isForMainFrame())return;
-                int e=error.getErrorCode();
-                if(local(req.getUrl()) && "/".equals(req.getUrl().getPath()) &&
-                    (e==ERROR_HOST_LOOKUP||e==ERROR_CONNECT||e==ERROR_TIMEOUT||e==ERROR_IO)){
-                    fallback=true;
-                    view.post(()->view.loadUrl(HOME));
-                }else if(!isFinishing()){
-                    new AlertDialog.Builder(MainActivity.this).setTitle("Не удалось открыть страницу")
-                      .setMessage("Проверьте интернет или вернитесь к учёту.")
-                      .setPositiveButton("Капитал",(d,i)->view.loadUrl(HOME)).setNegativeButton("Назад",(d,i)->back()).show();
-                }
+                if(!req.isForMainFrame()||isFinishing())return;
+                new AlertDialog.Builder(MainActivity.this).setTitle("Не удалось открыть страницу")
+                    .setMessage("Можно вернуться к записям на телефоне.")
+                    .setPositiveButton("Капитал",(d,i)->{previous=false;view.loadUrl(HOME);}).show();
             }
             @Override public void onPageFinished(WebView view,String url){
                 CookieManager.getInstance().flush();
-                if(local(Uri.parse(url)))view.evaluateJavascript(
+                if(trusted(Uri.parse(url)))view.evaluateJavascript(
                   "(()=>{if(window.kapitalAndroid)return;window.kapitalAndroid=true;"+
                   "const s=document.createElement('style');s.textContent='a[href*=install]{display:none!important}';document.head.appendChild(s);"+
                   "const send=()=>{location.href='kapital:export'};"+
@@ -120,7 +148,7 @@ public final class MainActivity extends Activity {
                 progress.setProgress(n);progress.setVisibility(n<100?View.VISIBLE:View.GONE);
             }
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
-                if(view.getUrl()==null||!local(Uri.parse(view.getUrl())))return false;
+                if(view.getUrl()==null||!trusted(Uri.parse(view.getUrl())))return false;
                 if(picker!=null)picker.onReceiveValue(null);
                 picker=callback;
                 Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -129,10 +157,11 @@ public final class MainActivity extends Activity {
             }
         });
         web.setDownloadListener((url,ua,content,mime,len)->{
-            if(web.getUrl()==null||!local(Uri.parse(web.getUrl()))||!url.startsWith("blob:"+HOME))return;
+            if(web.getUrl()==null||!trusted(Uri.parse(web.getUrl()))||!url.startsWith("blob:"+HOME))return;
             confirmExport();
         });
         web.loadUrl(HOME);
+        if(connected())checkUpdate(false);
     }
     private void confirmExport(){
             new AlertDialog.Builder(this).setTitle("Сохранить копию учёта?")
@@ -140,7 +169,7 @@ public final class MainActivity extends Activity {
               .setNegativeButton("Отмена",null).setPositiveButton("Сохранить",(d,i)->exportCopy()).show();
     }
     private void exportCopy(){
-        if(web.getUrl()==null||!local(Uri.parse(web.getUrl())))return;
+        if(web.getUrl()==null||!trusted(Uri.parse(web.getUrl())))return;
         web.evaluateJavascript("typeof db==='object'?JSON.stringify(db):null",value->{
             try{
                 Object result=new JSONTokener(value).nextValue();
@@ -155,6 +184,15 @@ public final class MainActivity extends Activity {
     private void failure(){Toast.makeText(this,"Не удалось сохранить копию",Toast.LENGTH_LONG).show();}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==31){
+            if(result==RESULT_OK&&data!=null&&web.getUrl()!=null&&local(Uri.parse(web.getUrl()))){
+                String name=data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
+                if(name!=null&&"com.google".equals(data.getStringExtra(AccountManager.KEY_ACCOUNT_TYPE)))
+                    web.evaluateJavascript("androidAccount("+JSONObject.quote(name)+")",null);
+                else Toast.makeText(this,"Выберите аккаунт Google",Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         Uri uri=result==RESULT_OK&&data!=null?data.getData():null;
         if(uri!=null&&!"content".equals(uri.getScheme()))uri=null;
         if(request==11&&picker!=null){
@@ -172,6 +210,7 @@ public final class MainActivity extends Activity {
     }
     private void back(){if(web.canGoBack())web.goBack();else moveTaskToBack(true);}
     @Override public void onBackPressed(){
+        if(previous){previous=false;web.loadUrl(HOME);return;}
         if(web.getUrl()!=null&&local(Uri.parse(web.getUrl()))){
             web.evaluateJavascript("(()=>{const d=Array.from(document.querySelectorAll('dialog[open]')).pop();if(d){d.requestClose?d.requestClose():d.close();return true}if(typeof page==='number'&&page!==0){go(0);return true}return false})()",r->{if(!"true".equals(r))moveTaskToBack(true);});
         }else back();
