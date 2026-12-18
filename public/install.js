@@ -1,5 +1,12 @@
 (() => {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{})
+  const build=document.querySelector('meta[name="kapital-build"]')?.content
+  if ('serviceWorker' in navigator && build) {
+    navigator.serviceWorker.register('/sw.js?build='+build,{updateViaCache:'none'})
+      .then(()=>navigator.serviceWorker.ready).then(()=>offlineStatus()).catch(()=>offlineStatus())
+    navigator.serviceWorker.addEventListener('controllerchange',()=>offlineStatus())
+  } else if ('serviceWorker' in navigator && !build) {
+    navigator.serviceWorker.getRegistration().then(r=>r||navigator.serviceWorker.register('/sw.js')).catch(()=>{})
+  }
   const button = document.getElementById('install-app')
   if (!button) return
   const hint = document.getElementById('install-hint')

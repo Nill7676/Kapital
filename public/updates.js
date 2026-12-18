@@ -7,6 +7,7 @@
     <strong>Капитал · версия ${version}</strong>
     ${standalone?'':'<a style="color:var(--blue)" href="/install.html">Установить приложение</a>'}
     <button class="secondary" id="check-build" onclick="checkKapital()">${next?'Обновить сейчас':'Проверить обновления'}</button>
+    <small id="offline-state">${offlineSummary()}</small>
     <small role="status" id="build-status">${message||'Обновления устанавливаются автоматически.'}</small></section>`
   function status(s){
     message=s
@@ -30,6 +31,7 @@
     location.reload()
   }
   async function check(manual=false){
+    if(navigator.onLine===false)return status('Проверка обновлений доступна при подключении к сети.')
     if(next)return apply(manual)
     if(busy||document.hidden)return
     busy=true

@@ -44,3 +44,5 @@ test('Обновление ждёт закрытия формы и оконча�
   apply()
   assert.equal(reloads,1)
 })
+
+import './offline.test.cjs'
