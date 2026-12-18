@@ -35,6 +35,71 @@ public final class MainActivity extends Activity {
     private boolean trusted(Uri uri){
         return local(uri)||("https".equals(uri.getScheme())&&Uri.parse(OLD).getAuthority().equals(uri.getAuthority()));
     }
+    private void transferDialog(){
+        if(isFinishing()||web.getUrl()==null||!local(Uri.parse(web.getUrl())))return;
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setFitsSystemWindows(true);
+        TextView hint=new TextView(this);
+        hint.setPadding(30,26,30,18);
+        hint.setText("Войдите в прежний учёт и проверьте суммы. Затем нажмите «Скопировать».");
+        box.addView(hint);
+        WebView source=new WebView(this);
+        box.addView(source,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout buttons=new LinearLayout(this);
+        Button cancel=new Button(this),copy=new Button(this);
+        cancel.setText("Назад");copy.setText("Скопировать");
+        buttons.addView(cancel,new LinearLayout.LayoutParams(0,-2,1));
+        buttons.addView(copy,new LinearLayout.LayoutParams(0,-2,2));
+        box.addView(buttons);
+        dialog.setContentView(box);
+        cancel.setOnClickListener(v->dialog.dismiss());
+        dialog.setOnDismissListener(d->{source.stopLoading();box.removeView(source);source.destroy();});
+        WebSettings settings=source.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        source.setWebChromeClient(new WebChromeClient());
+        source.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
+                return !"https".equals(req.getUrl().getScheme());
+            }
+            @Override public void onPageFinished(WebView w,String url){
+                if(url.startsWith(OLD+"/")){
+                    w.evaluateJavascript("if(location.origin==="+JSONObject.quote(OLD)+"&&typeof profile==='function'&&demo&&!document.querySelector('dialog[open]'))profile()",null);
+                }
+            }
+            @Override public void onReceivedError(WebView w,WebResourceRequest req,WebResourceError e){
+                if(req.isForMainFrame())hint.setText("Не удалось открыть прежний учёт. Можно перенести JSON с компьютера через «Из файла».");
+            }
+        });
+        copy.setOnClickListener(v->{
+            if(source.getUrl()==null||!source.getUrl().startsWith(OLD+"/")){
+                hint.setText("Завершите вход в прежний учёт.");return;
+            }
+            copy.setEnabled(false);
+            String read="(()=>{if(location.origin!=="+JSONObject.quote(OLD)+"||typeof demo==='undefined'||demo||!vault)return null;"+
+                "if(typeof writing!=='undefined'&&writing||sending)return false;return JSON.stringify(db)})()";
+            source.evaluateJavascript(read,raw->{
+                if(!dialog.isShowing())return;
+                copy.setEnabled(true);
+                if("false".equals(raw)){hint.setText("Дождитесь сохранения записей и повторите.");return;}
+                try{
+                    Object parsed=new JSONTokener(raw).nextValue();
+                    if(!(parsed instanceof String)){hint.setText("Сначала откройте прежний профиль с записями. Примеры не переносятся.");return;}
+                    if(web.getUrl()==null||!local(Uri.parse(web.getUrl())))return;
+                    String quoted=JSONObject.quote((String)parsed);
+                    web.evaluateJavascript("if(location.origin==="+JSONObject.quote(ORIGIN)+")previewBook(JSON.parse("+quoted+"))",null);
+                    dialog.dismiss();
+                }catch(Exception e){hint.setText("Перенос не выполнен. Попробуйте загрузить файл JSON.");}
+            });
+        });
+        dialog.show();
+        source.loadUrl(OLD+"/");
+    }
     private void chooseGoogle(){
         try{
             Intent i=AccountManager.newChooseAccountIntent(null,null,new String[]{"com.google"},null,null,null,null);
@@ -48,7 +113,7 @@ public final class MainActivity extends Activity {
                 int code=new JSONObject(reader.readLine()).getInt("code");
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()||previous)return;
-                    if(code>2)new AlertDialog.Builder(this).setTitle("Доступна новая версия")
+                    if(code>3)new AlertDialog.Builder(this).setTitle("Доступна новая версия")
                        .setMessage("Открыть страницу загрузки на GitHub?")
                        .setPositiveButton("Открыть",(d,i)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Nill7676/Kapital#android")));}catch(Exception ignored){}})
                        .setNegativeButton("Позже",null).show();
@@ -95,6 +160,7 @@ public final class MainActivity extends Activity {
                 Uri u=request.getUrl();
                 if(!request.isForMainFrame())return !local(u)&&!previous;
                 if(view.getUrl()!=null&&local(Uri.parse(view.getUrl()))){
+                    if("kapital:transfer".equals(u.toString())){transferDialog();return true;}
                     if("kapital:google".equals(u.toString())){chooseGoogle();return true;}
                     if("kapital:update".equals(u.toString())){checkUpdate(true);return true;}
                     if("kapital:previous".equals(u.toString())){previous=true;view.loadUrl(OLD+"/");return true;}

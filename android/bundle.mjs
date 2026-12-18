@@ -12,3 +12,7 @@ write(root+'sync.js',[
  read('android/local.js','utf8')
 ].join('\n'))
 write(root+'market.js',source('market.js').replace('prices=data.rows;',`prices=[...new Map([...prices,...data.rows].map(p=>[p.symbol+p.day,p])).values()].sort((a,b)=>a.day.localeCompare(b.day));`))
+const app=read(root+'app.js','utf8')
+const check=app.slice(app.indexOf(',ids=new Set(),dateOK=d=>'),app.indexOf('validateDebts(data,dateOK,ids)')+'validateDebts(data,dateOK,ids)'.length)
+if(!check.startsWith(',ids=')||!check.endsWith('validateDebts(data,dateOK,ids)'))throw Error('Missing import validator')
+write(root+'app.js',app.slice(0,app.indexOf("$('#file').onchange="))+'\nfunction validateBook(data){let '+check.slice(1)+'\n}\n')

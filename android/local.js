@@ -2,9 +2,9 @@ let vault=null,syncText='Профиль',writing=0,pending=false,sending=false,l
 const legacy=()=>null
 const show=(title,body)=>modal(title,'<div class="stack auth">'+body+'</div>')
 const nativeAction=action=>{location.href='kapital:'+action}
-const msg='Записи хранятся на телефоне. Для переноса используйте файл JSON в настройках. Облачной синхронизации нет.'
+const msg='Записи хранятся на телефоне. Выбор почты сам по себе не загружает старые записи. Облачной синхронизации нет.'
 function kapitalControls(){
- return '<strong>Капитал · Android 1.1.0</strong><small>'+msg+'</small><button class="secondary" onclick="nativeAction(\'update\')">Проверить обновления</button>'
+ return '<strong>Капитал · Android 1.2.0</strong><small>'+msg+'</small><button class="secondary" onclick="nativeAction(\'update\')">Проверить обновления</button>'
 }
 function label(text){
  syncText=text
@@ -36,7 +36,7 @@ async function signOut(){
 function profile(){
  if(vault){
   show('Профиль','<strong>'+esc(vault.name)+'</strong><p>'+msg+'</p>'+
-   '<button class="primary" onclick="settings()">Импорт и экспорт</button>'+
+   '<button class="primary" onclick="migration()">Перенести прежние записи</button><button class="secondary" onclick="settings()">Импорт и экспорт</button>'+
    (vault.error?'<button class="primary" onclick="queueSave()">Повторить сохранение</button>':'<button class="secondary" onclick="signOut()">Выйти из профиля</button>'))
   return
  }
@@ -46,7 +46,9 @@ function profile(){
  '<small>'+msg+'</small><button class="link" onclick="migration()">Перенести прежние записи</button><button class="link" onclick="D.close()">Посмотреть пример</button>')
 }
 function migration(){
- show('Перенос записей','<p>Откройте прежний учёт и выберите «Настройки» → «Экспортировать данные». Вернитесь кнопкой «Назад», выберите профиль и загрузите файл через настройки.</p><small>JSON содержит открытые данные. Храните его в безопасном месте. Загрузка заменит записи выбранного профиля.</small><button class="primary" onclick="nativeAction(\'previous\')">Открыть прежний учёт</button><button class="link" onclick="profile()">Назад</button>')
+ if(!vault)return show('Перенос записей','<p>Сначала откройте профиль на телефоне, в который хотите скопировать записи. Затем нажмите «Профиль» → «Перенести прежние записи».</p><button class="primary" onclick="profile()">Выбрать профиль</button>')
+ if(writing||vault.error)return alert('Сначала завершите сохранение на телефоне.')
+ show('Перенос записей','<p>Куда копируем · <strong>'+esc(vault.name)+'</strong></p><p>Откройте прежний учёт и войдите в него. Проверьте суммы и нажмите «Скопировать». Перед сохранением вы увидите список изменений.</p><button class="primary" onclick="nativeAction(\'transfer\')">Открыть прежний учёт</button><button class="secondary" onclick="document.getElementById(\'file\').click()">Из файла JSON</button><small>Если вход недоступен, экспортируйте данные в настройках прежнего сайта на компьютере. Храните JSON в безопасном месте.</small><button class="link" onclick="D.close()">Отмена</button>')
 }
 async function androidAccount(email){
  if(!demo||!email)return
@@ -63,6 +65,10 @@ async function activate(v,data,remember){
   await deviceKey('key:'+v.owner,'delete')
  }
  vault=v;db=data;demo=false;D.close();D.innerHTML='';go(0)
+ if(!bookKeys.some(k=>db[k]?.length)&&!sessionStorage.getItem('welcome:'+v.owner)){
+   sessionStorage.setItem('welcome:'+v.owner,'1')
+   show('Профиль пока пуст','<p>Это отдельный профиль на телефоне. Чтобы увидеть данные с сайта, перенесите записи один раз.</p><button class="primary" onclick="migration()">Перенести прежние записи</button><button class="secondary" onclick="D.close()">Начать с нуля</button>')
+ }
 }
 async function selectBook(id,name){
  try{
@@ -100,3 +106,62 @@ async function startLocal(){
  }catch{if(demo&&!D.open)profile()}
 }
 startLocal()
+
+const bookKeys=['a','r','g','h','debts']
+const bookNames=['Активы','Операции','Цели','История сбережений','Долги']
+function previewBook(incoming){
+ if(!vault||demo||writing||vault.error)return alert('Откройте профиль на телефоне и завершите сохранение.')
+ const current=vault,base=JSON.stringify(db),merged=JSON.parse(base)
+ try{
+   validateBook(incoming)
+   organizeDebts(incoming)
+   const counts=[],ids=new Set(bookKeys.flatMap(k=>(db[k]||[]).map(x=>x.id)))
+   let skipped=0
+   for(const k of bookKeys){
+     const rows=(incoming[k]||[]).filter(row=>{
+       if(ids.has(row.id)){skipped++;return false}
+       return true
+     })
+     counts.push(rows.length)
+     if(rows.length)merged[k]=[...(merged[k]||[]),...rows]
+   }
+   if(!counts.some(Boolean))return show('Нет новых записей','<p>'+(skipped?'Все записи с этими идентификаторами уже есть на телефоне.':'Выбранный учёт пуст. Проверьте, в какой аккаунт вы вошли.')+'</p><button class="primary" onclick="migration()">Вернуться</button>')
+   validateBook(merged)
+   if(!bookKeys.some(k=>db[k]?.length)&&Array.isArray(incoming.imports))merged.imports=incoming.imports.filter(x=>typeof x==='string')
+   show('Что добавится','<strong>'+esc(vault.name)+'</strong>'+counts.map((n,i)=>'<div class="title"><span>'+bookNames[i]+'</span><b>+'+n+'</b></div>').join('')+
+    '<small>Сохранены местные версии совпадающих записей · '+skipped+'. Записи с разными идентификаторами считаются отдельными. В прежнем учёте ничего не изменится.</small><button class="primary" id="mergeBook">Добавить в профиль</button><button class="link" onclick="D.close()">Отмена</button>')
+   const btn=$('#mergeBook')
+   btn.onclick=async()=>{
+      if(btn.disabled||current!==vault||writing||JSON.stringify(db)!==base)return
+      btn.disabled=true;btn.textContent='Сохраняю…'
+      D.oncancel=e=>e.preventDefault()
+      D.querySelectorAll('button').forEach(b=>b.disabled=true)
+      writing++
+      try{
+        const id='book:'+current.owner,old=await deviceKey(id)
+        if(!old)throw Error()
+        const previous=await unseal(current,old)
+        organizeDebts(previous)
+        if(JSON.stringify(previous)!==base)throw Error()
+        const next=await seal(current,merged)
+        if(JSON.stringify(await unseal(current,next))!==JSON.stringify(merged))throw Error()
+        await deviceKey(id,'change',stored=>{if(stored!==old)throw Error();return next})
+        db=merged
+      }catch{
+        show('Записи не изменены','<p>Перезапустите приложение, проверьте свободное место и повторите перенос.</p>')
+        return
+      }finally{writing--;D.oncancel=null}
+      D.close();m=now;go(0)
+      show('Записи перенесены','<p>Добавлено записей · '+counts.reduce((a,b)=>a+b,0)+'. Для просмотра прошлых месяцев откройте историю.</p><button class="primary" onclick="D.close()">К обзору</button>')
+   }
+ }catch{show('Перенос остановлен','<p>Формат записей не подходит или они конфликтуют с местными данными. Ничего не изменено.</p><button class="secondary" onclick="migration()">Назад</button>')}
+}
+$('#file').onchange=async e=>{
+ const file=e.target.files[0]
+ if(!file)return
+ try{
+  if(!vault)return alert('Сначала войдите в профиль телефона.')
+  previewBook(JSON.parse(await file.text()))
+ }catch{alert('Не удалось открыть JSON.')}
+ finally{e.target.value=''}
+}
