@@ -19,6 +19,72 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ProgressBar progress;
     private boolean previous;
+    private LinearLayout sharedBar;
+    private Button review;
+    private String phoneBook;
+    private static final String DASH="location.origin==="+JSONObject.quote(OLD)+"&&location.pathname==='/'";
+    private boolean dashboard(){
+        String url=web.getUrl();
+        return url!=null&&url.startsWith(OLD+"/")&&"/".equals(Uri.parse(url).getPath());
+    }
+    private void openShared(){
+        web.evaluateJavascript("(()=>{if(location.origin!=="+JSONObject.quote(ORIGIN)+"||writing||vault?.error)return false;return demo||!vault?null:JSON.stringify(db)})()",raw->{
+            if(isDestroyed()||previous||web.getUrl()==null||!local(Uri.parse(web.getUrl())))return;
+            try{
+                if("null".equals(raw))phoneBook=null;
+                else{
+                    Object value=new JSONTokener(raw).nextValue();
+                    if(!(value instanceof String))throw new JSONException("busy");
+                    phoneBook=(String)value;
+                }
+                loadShared();
+            }catch(Exception e){toast("Дождитесь сохранения на телефоне.");}
+        });
+    }
+    private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
+    private void loadShared(){
+        previous=true;
+        sharedBar.setVisibility(View.VISIBLE);
+        review.setVisibility(phoneBook==null?View.GONE:View.VISIBLE);
+        web.loadUrl(OLD+"/");
+    }
+    private void localMode(){
+        previous=false;
+        phoneBook=null;
+        getPreferences(0).edit().putBoolean("shared",false).apply();
+        sharedBar.setVisibility(View.GONE);
+        web.loadUrl(HOME);
+    }
+    private void returnLocal(){
+        if(!dashboard()){localMode();return;}
+        web.evaluateJavascript("(()=>{if(!("+DASH+")||typeof vault==='undefined')return true;return !(writing||sending||pending||vault?.localError)})()",r->{
+            if("true".equals(r))localMode();else toast("Сначала завершите синхронизацию или разрешите конфликт в аккаунте.");
+        });
+    }
+    private void reviewPhone(){
+        if(!dashboard()||phoneBook==null){toast("Сначала войдите в аккаунт с ПК.");return;}
+        web.evaluateJavascript("(()=>{if(!("+DASH+")||typeof vault==='undefined'||demo||!vault||D.open)return null;return JSON.stringify([vault.owner,vault.email])})()",raw->{
+            try{
+                JSONArray account=new JSONArray((String)new JSONTokener(raw).nextValue());
+                String owner=account.getString(0);
+                new AlertDialog.Builder(this).setTitle("Сверить записи с ПК?")
+                    .setMessage("Аккаунт: "+account.getString(1)+"\nПоказать отличия локального профиля? Вы сами выберете, что добавить.")
+                    .setNegativeButton("Отмена",null).setPositiveButton("Сверить",(d,i)->transferToCloud(owner)).show();
+            }catch(Exception e){toast("Войдите в тот же аккаунт, что на ПК, и закройте открытые формы.");}
+        });
+    }
+    private void transferToCloud(String owner){
+        if(!dashboard()||phoneBook==null)return;
+        try(InputStream input=getAssets().open("cloud.js")){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[4096]; int n;
+            while((n=input.read(buf))!=-1)out.write(buf,0,n);
+            String script="(()=>{if(!("+DASH+")||!vault||vault.owner!=="+JSONObject.quote(owner)+")return false;"+
+                out.toString("UTF-8")+"\nreturn reviewTransfer(JSON.parse("+JSONObject.quote(phoneBook)+"))})()";
+            web.evaluateJavascript(script,r->{if(!"true".equals(r))toast("Проверьте вход, соединение и формат записей. Дождитесь окончания синхронизации.");});
+        }catch(Exception e){toast("Не удалось открыть сверку. Данные не изменены.");}
+    }
+
     private ValueCallback<Uri[]> picker;
     private String exportData;
 
@@ -112,8 +178,8 @@ public final class MainActivity extends Activity {
                 BufferedReader reader=new BufferedReader(new InputStreamReader(stream,"UTF-8"));
                 int code=new JSONObject(reader.readLine()).getInt("code");
                 runOnUiThread(()->{
-                    if(isFinishing()||isDestroyed()||previous)return;
-                    if(code>3)new AlertDialog.Builder(this).setTitle("Доступна новая версия")
+                    if(isFinishing()||isDestroyed())return;
+                    if(code>4)new AlertDialog.Builder(this).setTitle("Доступна новая версия")
                        .setMessage("Открыть страницу загрузки на GitHub?")
                        .setPositiveButton("Открыть",(d,i)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Nill7676/Kapital#android")));}catch(Exception ignored){}})
                        .setNegativeButton("Позже",null).show();
@@ -143,7 +209,26 @@ public final class MainActivity extends Activity {
         }
         web=new WebView(this);
         web.setBackgroundColor(0xff101625);
-        root.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout screen=new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        sharedBar=new LinearLayout(this);
+        sharedBar.setVisibility(View.GONE);
+        Button device=new Button(this),sync=new Button(this);
+        review=new Button(this);
+        device.setText("Локально");sync.setText("С ПК ↻");review.setText("Сверить");
+        device.setOnClickListener(v->returnLocal());
+        review.setOnClickListener(v->reviewPhone());
+        sync.setOnClickListener(v->{
+            if(dashboard())web.evaluateJavascript("if("+DASH+"&&typeof refresh==='function'){if(D.open)alert('Закройте форму для обновления');else if(!vault)profile();else if(problem)accountPanel();else refresh()}",null);
+            else web.loadUrl(OLD+"/");
+        });
+        for(Button b:new Button[]{device,sync,review}){
+            b.setAllCaps(false); b.setTextSize(13);
+            sharedBar.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        screen.addView(sharedBar,new LinearLayout.LayoutParams(-1,-2));
+        screen.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(screen,new FrameLayout.LayoutParams(-1,-1));
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         root.addView(progress,new FrameLayout.LayoutParams(-1,Math.round(3*getResources().getDisplayMetrics().density)));
         setContentView(root);
@@ -160,10 +245,11 @@ public final class MainActivity extends Activity {
                 Uri u=request.getUrl();
                 if(!request.isForMainFrame())return !local(u)&&!previous;
                 if(view.getUrl()!=null&&local(Uri.parse(view.getUrl()))){
+                    if("kapital:shared".equals(u.toString())){openShared();return true;}
                     if("kapital:transfer".equals(u.toString())){transferDialog();return true;}
                     if("kapital:google".equals(u.toString())){chooseGoogle();return true;}
                     if("kapital:update".equals(u.toString())){checkUpdate(true);return true;}
-                    if("kapital:previous".equals(u.toString())){previous=true;view.loadUrl(OLD+"/");return true;}
+                    if("kapital:previous".equals(u.toString())){loadShared();return true;}
                 }
                 if("kapital:export".equals(u.toString())){
                     if(view.getUrl()!=null&&trusted(Uri.parse(view.getUrl())))confirmExport();
@@ -197,10 +283,15 @@ public final class MainActivity extends Activity {
                 if(!req.isForMainFrame()||isFinishing())return;
                 new AlertDialog.Builder(MainActivity.this).setTitle("Не удалось открыть страницу")
                     .setMessage("Можно вернуться к записям на телефоне.")
-                    .setPositiveButton("Капитал",(d,i)->{previous=false;view.loadUrl(HOME);}).show();
+                    .setPositiveButton("Капитал",(d,i)->localMode()).show();
             }
             @Override public void onPageFinished(WebView view,String url){
                 CookieManager.getInstance().flush();
+                if(previous&&dashboard()){
+                    view.evaluateJavascript("(()=>{if(!("+DASH+")||typeof refresh!=='function')return false;if(!window.sharedHint){window.sharedHint=true;const el=document.createElement('button');el.className='link';el.style.cssText='display:block;margin:auto;padding:8px';el.onclick=()=>profile();main.before(el);const show=()=>{el.textContent=demo?'Войти в аккаунт с ПК':('С ПК · '+vault.email+' · '+(problem?'Конфликт':pending?'Ожидает отправки':vault.offline||!navigator.onLine||syncText==='Нет связи'?'Офлайн':'Общий учёт'));};show();setInterval(show,1200)}return true})()",r->{
+                        if(previous&&dashboard()&&"true".equals(r))getPreferences(0).edit().putBoolean("shared",true).apply();
+                    });
+                }
                 if(trusted(Uri.parse(url)))view.evaluateJavascript(
                   "(()=>{if(window.kapitalAndroid)return;window.kapitalAndroid=true;"+
                   "const s=document.createElement('style');s.textContent='a[href*=install]{display:none!important}';document.head.appendChild(s);"+
@@ -226,7 +317,7 @@ public final class MainActivity extends Activity {
             if(web.getUrl()==null||!trusted(Uri.parse(web.getUrl()))||!url.startsWith("blob:"+HOME))return;
             confirmExport();
         });
-        web.loadUrl(HOME);
+        if(getPreferences(0).getBoolean("shared",false))loadShared();else web.loadUrl(HOME);
         if(connected())checkUpdate(false);
     }
     private void confirmExport(){
@@ -276,12 +367,12 @@ public final class MainActivity extends Activity {
     }
     private void back(){if(web.canGoBack())web.goBack();else moveTaskToBack(true);}
     @Override public void onBackPressed(){
-        if(previous){previous=false;web.loadUrl(HOME);return;}
-        if(web.getUrl()!=null&&local(Uri.parse(web.getUrl()))){
+        if(previous&&!dashboard()){returnLocal();return;}
+        if(dashboard()||web.getUrl()!=null&&local(Uri.parse(web.getUrl()))){
             web.evaluateJavascript("(()=>{const d=Array.from(document.querySelectorAll('dialog[open]')).pop();if(d){d.requestClose?d.requestClose():d.close();return true}if(typeof page==='number'&&page!==0){go(0);return true}return false})()",r->{if(!"true".equals(r))moveTaskToBack(true);});
         }else back();
     }
     @Override protected void onPause(){super.onPause();web.onPause();CookieManager.getInstance().flush();}
-    @Override protected void onResume(){super.onResume();web.onResume();}
+    @Override protected void onResume(){super.onResume();web.onResume();if(previous&&dashboard())web.evaluateJavascript("if("+DASH+"&&typeof refresh==='function')refresh()",null);}
     @Override protected void onDestroy(){if(picker!=null)picker.onReceiveValue(null);web.destroy();super.onDestroy();}
 }

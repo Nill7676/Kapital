@@ -16,6 +16,6 @@ java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 
 (cd "$out" && zip -q app.apk classes.dex)
 "$tools/zipalign" -f -p 4 "$out/app.apk" "$out/Kapital-unsigned.apk"
 if [[ -n "${KAPITAL_KEYSTORE:-}" ]]; then
-  "$tools/apksigner" sign --ks "$KAPITAL_KEYSTORE" --ks-pass "file:$KAPITAL_PASS_FILE" --out "$out/Kapital-1.2.0.apk" "$out/Kapital-unsigned.apk"
-  "$tools/apksigner" verify --verbose --print-certs "$out/Kapital-1.2.0.apk"
+  "$tools/apksigner" sign --ks "$KAPITAL_KEYSTORE" --ks-pass "file:$KAPITAL_PASS_FILE" --out "$out/Kapital-1.3.0.apk" "$out/Kapital-unsigned.apk"
+  "$tools/apksigner" verify --verbose --print-certs "$out/Kapital-1.3.0.apk"
 fi

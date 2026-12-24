@@ -1,10 +1,15 @@
-let vault=null,syncText='Профиль',writing=0,pending=false,sending=false,localWrites=Promise.resolve()
+let vault=null,syncText='На телефоне',writing=0,pending=false,sending=false,localWrites=Promise.resolve()
 const legacy=()=>null
 const show=(title,body)=>modal(title,'<div class="stack auth">'+body+'</div>')
 const nativeAction=action=>{location.href='kapital:'+action}
-const msg='Записи хранятся на телефоне. Выбор почты сам по себе не загружает старые записи. Облачной синхронизации нет.'
+const msg='Локальный профиль хранится только на телефоне. Для синхронизации откройте тот же аккаунт, что на компьютере.'
+const cloudButton='<button class="primary" onclick="openShared()">Синхронизация с ПК</button>'
+function openShared(){
+ if(writing||vault?.error)return alert('Сначала завершите сохранение на телефоне.')
+ nativeAction('shared')
+}
 function kapitalControls(){
- return '<strong>Капитал · Android 1.2.0</strong><small>'+msg+'</small><button class="secondary" onclick="nativeAction(\'update\')">Проверить обновления</button>'
+ return '<strong>Капитал · Android 1.3.0</strong><small>'+msg+'</small><button class="secondary" onclick="nativeAction(\'update\')">Проверить обновления</button>'
 }
 function label(text){
  syncText=text
@@ -21,7 +26,7 @@ function queueSave(){
    v.error=false
  }).catch(()=>{v.error=true}).finally(()=>{
    if(!--writing){
-     label(v.error?'Ошибка':'Профиль')
+     label(v.error?'Ошибка':'На телефоне')
      if(v.error)alert('Не удалось записать изменения. Не закрывайте приложение. Сохраните копию через настройки.')
    }
  })
@@ -35,12 +40,12 @@ async function signOut(){
 }
 function profile(){
  if(vault){
-  show('Профиль','<strong>'+esc(vault.name)+'</strong><p>'+msg+'</p>'+
+  show('Локальный профиль','<strong>'+esc(vault.name)+'</strong><p>'+msg+'</p>'+cloudButton+
    '<button class="primary" onclick="migration()">Перенести прежние записи</button><button class="secondary" onclick="settings()">Импорт и экспорт</button>'+
    (vault.error?'<button class="primary" onclick="queueSave()">Повторить сохранение</button>':'<button class="secondary" onclick="signOut()">Выйти из профиля</button>'))
   return
  }
- show('Личный учёт','<button class="primary" onclick="nativeAction(\'google\')">Выбрать аккаунт Google</button>'+
+ show('Личный учёт',cloudButton+'<button class="primary" onclick="nativeAction(\'google\')">Выбрать аккаунт Google</button>'+
  '<small>Android предложит аккаунты на телефоне. Выбранный адрес обозначает местный профиль. Записи защищены паролем.</small>'+
  '<button class="secondary" onclick="selectBook(\'phone\',\'На этом телефоне\')">Продолжить без Google</button>'+
  '<small>'+msg+'</small><button class="link" onclick="migration()">Перенести прежние записи</button><button class="link" onclick="D.close()">Посмотреть пример</button>')
@@ -67,7 +72,7 @@ async function activate(v,data,remember){
  vault=v;db=data;demo=false;D.close();D.innerHTML='';go(0)
  if(!bookKeys.some(k=>db[k]?.length)&&!sessionStorage.getItem('welcome:'+v.owner)){
    sessionStorage.setItem('welcome:'+v.owner,'1')
-   show('Профиль пока пуст','<p>Это отдельный профиль на телефоне. Чтобы увидеть данные с сайта, перенесите записи один раз.</p><button class="primary" onclick="migration()">Перенести прежние записи</button><button class="secondary" onclick="D.close()">Начать с нуля</button>')
+   show('Профиль пока пуст',cloudButton+'<p>Это отдельный профиль на телефоне. Чтобы увидеть данные с сайта, перенесите записи один раз.</p><button class="primary" onclick="migration()">Перенести прежние записи</button><button class="secondary" onclick="D.close()">Начать с нуля</button>')
  }
 }
 async function selectBook(id,name){
